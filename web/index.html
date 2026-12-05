@@ -1,0 +1,762 @@
+<!-- SOURCE of the controller's page. It is embedded into src/web_assets.h by
+     scripts/embed_web.py (fonts are inlined there as base64, logos become
+     byte arrays). After editing: python scripts/embed_web.py, then build.
+     Style, colors, fonts, logo and boot screen follow the brew controller
+     (yos367/ys-smart-brew-controller, web/ys-boot.html).
+     Compatibility: like the brew page, stay at Chrome 79 level - no flex
+     `gap`, no `inset`, no `?.` / `??` in JS. Grid `gap` is fine. -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>YS Fermentation</title>
+<style>
+  /* FONTS_EMBED */
+
+  /* Same palette as the brew controller. Orange / teal = brand colors.
+     Green / red are reserved for safety and alarms only. */
+  :root {
+    --bg-primary:   #1a1f2e;
+    --text-primary: #ffffff;
+    --text-dim:     #888888;
+    --text-dimmer:  #444444;
+    --brand-orange: #f5941f;
+    --brand-teal:   #2a9d9d;
+    --border-dim:   #2a3040;
+    --panel-bg:     #12151f;
+    --state-green:  #34c759;
+    --state-red:    #ff4d4f;
+    --surface-2:    #161a26;
+    --tint-teal:    #132424;
+    --tint-orange:  #2a1f10;
+    --teal-line:    #1f3a3a;
+    --text-mid:     #cccccc;
+    --on-accent:    #1a1f2e;
+  }
+
+  *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
+  html, body { width:100%; height:100%; background:var(--bg-primary); overflow:hidden; -webkit-font-smoothing:antialiased; -webkit-user-select:none; user-select:none; }
+  body { font-family:'Rajdhani',sans-serif; color:var(--text-primary); }
+
+  /* ══ BOOT ══ (same as brew) */
+  #boot {
+    position:fixed; top:0; right:0; bottom:0; left:0; background:var(--bg-primary);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    z-index:100; transition:opacity 1s ease;
+  }
+  #boot.out { opacity:0; pointer-events:none; }
+  #boot::after {
+    content:''; position:absolute; top:0; right:0; bottom:0; left:0;
+    background:radial-gradient(ellipse at center, transparent 40%, var(--bg-primary) 100%);
+    pointer-events:none;
+  }
+  .logo-wrap { opacity:0; animation:logoIn 1s cubic-bezier(0.2,0,0.2,1) forwards 0.4s; position:relative; z-index:1; }
+  @keyframes logoIn {
+    from { opacity:0; transform:scale(0.88); filter:blur(10px); }
+    to   { opacity:1; transform:scale(1);    filter:blur(0); }
+  }
+  .logo-svg { width:min(240px, 55vw); height:auto; display:block; object-fit:contain; filter:drop-shadow(0 0 20px rgba(245,148,31,0.12)); }
+  .boot-status {
+    margin-top:28px; display:flex; flex-direction:column; align-items:center;
+    opacity:0; animation:fadeUp 0.5s ease forwards 1.1s; position:relative; z-index:1;
+  }
+  .boot-status > * + * { margin-top:12px; }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
+  .boot-label {
+    font-family:'Share Tech Mono',monospace; font-size:11px; letter-spacing:3px;
+    color:var(--text-dim); text-transform:uppercase; min-height:16px;
+  }
+  .bar-track { width:min(160px, 45vw); height:1px; background:var(--border-dim); overflow:hidden; }
+  .bar-fill {
+    height:100%; width:0%; background:var(--brand-orange); box-shadow:0 0 8px rgba(245,148,31,0.5);
+    animation:barFill 5s cubic-bezier(0.3,0,0.4,1) forwards 0.8s;
+  }
+  @keyframes barFill { 0%{width:0%} 25%{width:22%} 50%{width:48%} 75%{width:72%} 100%{width:100%} }
+  .boot-ver {
+    position:absolute; bottom:20px; z-index:1; font-family:'Share Tech Mono',monospace;
+    font-size:10px; letter-spacing:2px; color:var(--text-dimmer);
+  }
+
+  /* ══ FAIL (boot sensor check) ══ orange, not red - same reasoning as brew:
+     a sensor that failed the startup check is most likely a loose connector. */
+  #fail {
+    display:none; position:fixed; top:0; right:0; bottom:0; left:0; background:var(--bg-primary);
+    flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; padding:0 32px; z-index:100;
+  }
+  #fail.visible { display:flex; animation:menuIn 0.4s ease; }
+  .fail-icon {
+    width:64px; height:64px; border-radius:50%; border:2px solid var(--brand-orange);
+    display:flex; align-items:center; justify-content:center;
+    font-size:28px; color:var(--brand-orange); margin-bottom:22px;
+  }
+  .fail-title { font-weight:600; font-size:18px; letter-spacing:3px; text-transform:uppercase; margin-bottom:10px; }
+  .fail-sensor { font-family:'Share Tech Mono',monospace; font-size:12px; letter-spacing:2px; color:var(--brand-orange); margin-bottom:18px; }
+  .fail-msg { font-size:14px; color:var(--text-dim); max-width:280px; line-height:1.5; margin-bottom:28px; }
+  .fail-btns { display:flex; flex-direction:column; align-items:center; }
+  .fail-btns > * + * { margin-top:12px; }
+  .fail-retry {
+    font-family:'Rajdhani',sans-serif; font-weight:600; font-size:14px; letter-spacing:2px; text-transform:uppercase;
+    color:var(--text-primary); background:var(--panel-bg); border:1px solid var(--brand-orange); border-radius:4px;
+    padding:12px 32px; cursor:pointer; transition:all 0.15s ease; -webkit-tap-highlight-color:transparent;
+  }
+  .fail-retry:hover, .fail-retry:active { background:var(--brand-orange); color:#1a1200; }
+  .fail-retry:disabled { opacity:0.5; cursor:default; }
+  .fail-skip {
+    font-family:'Rajdhani',sans-serif; font-size:13px; letter-spacing:1px; text-transform:uppercase;
+    color:var(--text-dim); background:none; border:none; padding:10px; cursor:pointer;
+  }
+
+  @keyframes menuIn { from{opacity:0} to{opacity:1} }
+
+  /* ══ MAIN ══ */
+  #main {
+    display:none; position:fixed; top:0; right:0; bottom:0; left:0;
+    background:var(--bg-primary); overflow-y:auto; -webkit-overflow-scrolling:touch;
+  }
+  #main.visible { display:block; animation:menuIn 0.6s ease; }
+
+  .topbar {
+    position:sticky; top:0; left:0; right:0; height:46px; z-index:10;
+    background:var(--panel-bg); border-bottom:1px solid var(--border-dim);
+    display:flex; align-items:center; padding:0 18px;
+  }
+  .topbar > * + * { margin-left:10px; }
+  .topbar-logo { height:28px; width:auto; object-fit:contain; opacity:0.9; }
+  .topbar-title { font-size:12px; font-weight:500; letter-spacing:4px; color:var(--text-dim); text-transform:uppercase; }
+  .topbar-right { margin-left:auto; display:flex; align-items:center; }
+  .topbar-right > * + * { margin-left:14px; }
+  .online-dot {
+    width:6px; height:6px; border-radius:50%; background:var(--brand-teal);
+    box-shadow:0 0 5px rgba(42,157,157,0.6); animation:blink 2s ease-in-out infinite;
+  }
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:0.2}}
+  .online-dot.is-warn { background:var(--brand-orange); box-shadow:0 0 5px rgba(245,148,31,0.6); animation-duration:0.8s; }
+  .online-dot.is-off  { background:var(--state-red); box-shadow:0 0 5px rgba(255,77,79,0.6); animation:none; }
+  .online-txt { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:2px; color:var(--text-dim); }
+  .online-txt.is-warn { color:var(--brand-orange); }
+  .online-txt.is-off  { color:var(--state-red); }
+  .ip-txt { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--text-dimmer); }
+
+  .body { width:min(560px,92vw); margin:16px auto 24px; }
+  .body > * + * { margin-top:12px; }
+
+  .panel { background:var(--panel-bg); border:1px solid var(--border-dim); border-radius:4px; padding:14px 16px; }
+  .panel-title {
+    font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:3px;
+    color:var(--text-dimmer); text-transform:uppercase; margin-bottom:10px;
+  }
+
+  .mode-row { display:flex; align-items:center; }
+  .mode-row > * + * { margin-left:10px; }
+  .mode-label { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:3px; color:var(--text-dimmer); }
+  .mode-pill {
+    font-weight:600; font-size:13px; letter-spacing:2px; text-transform:uppercase;
+    padding:4px 12px; border-radius:3px; border:1px solid var(--border-dim); color:var(--text-mid); background:var(--surface-2);
+  }
+  .mode-pill.active { border-color:var(--brand-teal); color:var(--brand-teal); background:var(--tint-teal); }
+  .uptime { margin-left:auto; font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--text-dimmer); }
+
+  /* Alarms: red is allowed here - this is exactly what it is reserved for. */
+  #alarms { display:none; border-color:var(--state-red); background:#2a1416; }
+  #alarms.visible { display:block; }
+  #alarms .panel-title { color:var(--state-red); }
+  .alarm-item { font-weight:600; font-size:14px; letter-spacing:1px; color:#ffd6d6; }
+
+  .temps { display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:10px; }
+  .temp-card { background:var(--panel-bg); border:1px solid var(--border-dim); border-radius:4px; padding:14px 12px; text-align:center; }
+  .temp-card.liquid { border-color:#4a3418; }
+  .temp-card.air { border-color:var(--teal-line); }
+  .temp-card.fault { border-color:var(--brand-orange); }
+  .temp-label { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:2px; color:var(--text-dimmer); margin-bottom:6px; }
+  .temp-value { font-weight:600; font-size:26px; color:var(--text-primary); line-height:1.1; }
+  .temp-card.liquid .temp-value { font-size:34px; color:var(--brand-orange); }
+  .temp-card.air .temp-value { color:var(--brand-teal); }
+  .temp-unit { font-size:14px; color:var(--text-dim); margin-left:2px; }
+  .temp-sub { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--text-dim); margin-top:6px; min-height:12px; }
+  .temp-sub.warn { color:var(--brand-orange); }
+
+  .kv-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px 16px; }
+  .kv-label { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:2px; color:var(--text-dimmer); text-transform:uppercase; }
+  .kv-value { font-weight:600; font-size:18px; color:var(--text-mid); margin-top:2px; display:flex; align-items:center; }
+  .kv-value > * + * { margin-left:8px; }
+  .kv-value.dim { color:var(--text-dim); font-size:14px; letter-spacing:1px; }
+  .relay-dot { width:8px; height:8px; border-radius:50%; border:1px solid var(--text-dimmer); background:transparent; }
+  .relay-dot.on { background:var(--brand-teal); border-color:var(--brand-teal); box-shadow:0 0 6px rgba(42,157,157,0.7); }
+  .relay-txt { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--text-dim); }
+
+  .graph-wrap { position:relative; }
+  #graph { width:100%; height:200px; display:block; }
+  .graph-legend { display:flex; flex-wrap:wrap; margin-top:8px; font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--text-dim); }
+  .graph-legend > * { margin-right:16px; display:flex; align-items:center; }
+  .lg-swatch { width:14px; height:2px; margin-right:6px; display:inline-block; }
+  .lg-swatch.dash { background:none; border-top:2px dashed; height:0; }
+  .graph-span { margin-left:auto; display:flex; }
+  .graph-span button {
+    font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--text-dim);
+    background:var(--surface-2); border:1px solid var(--border-dim); border-radius:3px; padding:3px 8px; margin-left:6px; cursor:pointer;
+  }
+  .graph-span button.sel { color:var(--brand-orange); border-color:var(--brand-orange); }
+
+  /* Controls */
+  .ctl-row { display:flex; align-items:stretch; }
+  .ctl-row > * + * { margin-left:8px; }
+  .ctl-row + .ctl-row { margin-top:10px; }
+  .ctl-input {
+    flex:1; min-width:0; font-family:'Rajdhani',sans-serif; font-size:18px; font-weight:600; color:var(--text-primary);
+    background:var(--surface-2); border:1px solid var(--border-dim); border-radius:4px; padding:10px 12px;
+    -webkit-user-select:text; user-select:text;
+  }
+  .ctl-input:focus { outline:none; border-color:var(--brand-orange); }
+  .btn {
+    font-family:'Rajdhani',sans-serif; font-weight:600; font-size:13px; letter-spacing:2px; text-transform:uppercase;
+    color:var(--text-mid); background:var(--surface-2); border:1px solid var(--border-dim); border-radius:4px;
+    padding:12px 14px; cursor:pointer; transition:all 0.15s ease; -webkit-tap-highlight-color:transparent; min-height:44px;
+  }
+  .btn:hover, .btn:active { border-color:var(--brand-orange); }
+  .btn:active { transform:scale(0.97); }
+  .btn.primary { background:var(--brand-orange); color:var(--on-accent); border-color:var(--brand-orange); }
+  .btn.teal { border-color:var(--brand-teal); color:var(--brand-teal); }
+  .btn.grow { flex:1; }
+  .btn:disabled { opacity:0.4; cursor:default; transform:none; }
+  .ctl-reply { margin-top:12px; font-family:'Share Tech Mono',monospace; font-size:11px; letter-spacing:1px; color:var(--text-dim); min-height:14px; }
+  .ctl-reply.ok { color:var(--brand-teal); }
+  .ctl-reply.warn { color:var(--brand-orange); }
+
+  .footer { text-align:center; font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:2px; color:var(--border-dim); padding:8px 0 4px; }
+</style>
+</head>
+<body>
+
+<!-- ══ BOOT ══ -->
+<div id="boot">
+  <div class="logo-wrap">
+    <img class="logo-svg" src="ys-logo-full.png" alt="YS Brew">
+  </div>
+  <div class="boot-status">
+    <div class="boot-label" id="boot-label">Starting system...</div>
+    <div class="bar-track"><div class="bar-fill"></div></div>
+  </div>
+  <div class="boot-ver">YS FERMENTATION &middot; v0.1</div>
+</div>
+
+<!-- ══ FAIL (boot sensor check) ══ -->
+<div id="fail">
+  <div class="fail-icon">!</div>
+  <div class="fail-title">Sensor Check Failed</div>
+  <div class="fail-sensor" id="fail-sensor">LIQUID</div>
+  <div class="fail-msg">Check that the sensor is properly connected to its connector.</div>
+  <div class="fail-btns">
+    <button class="fail-retry" id="fail-retry-btn" onclick="retrySensorCheck()">Try Again</button>
+    <button class="fail-skip" onclick="showMain()">Continue anyway &rsaquo;</button>
+  </div>
+</div>
+
+<!-- ══ MAIN ══ -->
+<div id="main">
+  <div class="topbar">
+    <img class="topbar-logo" src="ys-logo-topbar.png" alt="YS">
+    <div class="topbar-title">Fermentation</div>
+    <div class="topbar-right">
+      <div class="online-dot"></div>
+      <div class="online-txt">CONNECTING</div>
+      <div class="ip-txt">--</div>
+    </div>
+  </div>
+
+  <div class="body">
+    <div class="panel mode-row">
+      <div class="mode-label">MODE</div>
+      <div class="mode-pill" id="mode">--</div>
+      <div class="uptime" id="uptime">UP --</div>
+    </div>
+
+    <div class="panel" id="alarms">
+      <div class="panel-title">Active alarms</div>
+      <div id="alarm-list"></div>
+    </div>
+
+    <div class="temps">
+      <div class="temp-card liquid" id="card-liquid">
+        <div class="temp-label">LIQUID</div>
+        <div class="temp-value"><span id="t-liquid">--</span><span class="temp-unit">&deg;C</span></div>
+        <div class="temp-sub" id="sub-liquid">TARGET --</div>
+      </div>
+      <div class="temp-card air" id="card-air">
+        <div class="temp-label">AIR</div>
+        <div class="temp-value"><span id="t-air">--</span><span class="temp-unit">&deg;C</span></div>
+        <div class="temp-sub" id="sub-air">TARGET --</div>
+      </div>
+      <div class="temp-card" id="card-room">
+        <div class="temp-label">ROOM</div>
+        <div class="temp-value"><span id="t-room">--</span><span class="temp-unit">&deg;C</span></div>
+        <div class="temp-sub" id="sub-room">&nbsp;</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">Temperature</div>
+      <div class="graph-wrap"><canvas id="graph"></canvas></div>
+      <div class="graph-legend">
+        <span><i class="lg-swatch" style="background:var(--brand-orange)"></i>LIQUID</span>
+        <span><i class="lg-swatch" style="background:var(--brand-teal)"></i>AIR</span>
+        <span><i class="lg-swatch" style="background:var(--text-dim)"></i>ROOM</span>
+        <span><i class="lg-swatch dash" style="border-color:var(--text-mid)"></i>TARGET</span>
+        <span class="graph-span" id="graph-span">
+          <button data-min="5">5M</button><button data-min="30" class="sel">30M</button><button data-min="120">2H</button>
+        </span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">Outputs</div>
+      <div class="kv-grid">
+        <div>
+          <div class="kv-label">Hot gas</div>
+          <div class="kv-value"><span id="o-hotgas">--</span><i class="relay-dot" id="r-hotgas"></i><span class="relay-txt" id="rt-hotgas">--</span></div>
+        </div>
+        <div>
+          <div class="kv-label">Heater</div>
+          <div class="kv-value"><span id="o-heater">--</span><i class="relay-dot" id="r-heater"></i><span class="relay-txt" id="rt-heater">--</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">Profile</div>
+      <div class="kv-grid">
+        <div><div class="kv-label">Profile</div><div class="kv-value" id="p-name">--</div></div>
+        <div><div class="kv-label">Step</div><div class="kv-value" id="p-step">--</div></div>
+        <div><div class="kv-label">Step target</div><div class="kv-value" id="p-target">--</div></div>
+        <div><div class="kv-label">Remaining</div><div class="kv-value" id="p-remaining">--</div></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">Door &amp; Hydrometer</div>
+      <div class="kv-grid">
+        <div><div class="kv-label">Door</div><div class="kv-value dim" id="door">--</div></div>
+        <div><div class="kv-label">Gravity</div><div class="kv-value" id="h-sg">--</div></div>
+        <div><div class="kv-label">Hydro temp</div><div class="kv-value" id="h-temp">--</div></div>
+        <div><div class="kv-label">Battery</div><div class="kv-value" id="h-bat">--</div></div>
+        <div><div class="kv-label">Last update</div><div class="kv-value" id="h-age">--</div></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">Control</div>
+      <div class="ctl-row">
+        <input class="ctl-input" id="target-input" type="number" inputmode="decimal" step="0.1" placeholder="Manual target &deg;C">
+        <button class="btn primary" onclick="sendSetTarget()">Set</button>
+      </div>
+      <div class="ctl-row">
+        <button class="btn teal grow" onclick="sendCmd('start_ferm', '1')">Start fermentation</button>
+        <button class="btn grow" onclick="sendCmd('skip_step', '1')">Skip step</button>
+      </div>
+      <div class="ctl-row">
+        <input class="ctl-input" id="profile-input" type="text" placeholder="Profile name">
+        <button class="btn" onclick="sendLoadProfile()">Load</button>
+      </div>
+      <div class="ctl-row">
+        <button class="btn grow" onclick="sendCmd('stop', '1')">Stop</button>
+        <button class="btn grow" onclick="sendCmd('get_history', '0')">Request history</button>
+      </div>
+      <div class="ctl-reply" id="ctl-reply">&nbsp;</div>
+    </div>
+
+    <div class="footer">YS FERMENTATION &middot; v0.1 &middot; NO CONTROL YET</div>
+  </div>
+</div>
+
+<script>
+// ══ DEMO MODE (index.html?demo=1) ══
+// A pretend controller in the browser, for checking the look without the
+// ESP32. Without the parameter it does nothing.
+var DEMO = /[?&]demo=1(&|$)/.test(location.search);
+
+var bootEl = document.getElementById('boot');
+var failEl = document.getElementById('fail');
+var mainEl = document.getElementById('main');
+var lblEl = document.getElementById('boot-label');
+var failSensorEl = document.getElementById('fail-sensor');
+var retryBtn = document.getElementById('fail-retry-btn');
+var $ = function (id) { return document.getElementById(id); };
+
+function isNum(v) { return typeof v === 'number' && isFinite(v); }
+function fmt(v, d) { return isNum(v) ? v.toFixed(d === undefined ? 1 : d) : '--'; }
+
+// ══ CONNECTION ══ (same as brew: teal ONLINE / orange CONNECTING, NO DATA / red OFFLINE)
+var ws = null;
+var reconnectTimer = null;
+var connState = 'offline';
+var lastMsgAt = 0;
+var CONN_LABELS = { online: 'ONLINE', connecting: 'CONNECTING', nodata: 'NO DATA', offline: 'OFFLINE' };
+
+function setConnState(state) {
+  connState = state;
+  var warn = state === 'connecting' || state === 'nodata';
+  var off = state === 'offline';
+  document.querySelectorAll('.online-dot').forEach(function (el) { el.classList.toggle('is-warn', warn); el.classList.toggle('is-off', off); });
+  document.querySelectorAll('.online-txt').forEach(function (el) {
+    el.textContent = CONN_LABELS[state]; el.classList.toggle('is-warn', warn); el.classList.toggle('is-off', off);
+  });
+}
+document.querySelectorAll('.ip-txt').forEach(function (el) { el.textContent = DEMO ? 'DEMO' : (location.hostname || '--'); });
+setInterval(function () {
+  if (connState === 'online' && Date.now() - lastMsgAt > 4000) setConnState('nodata');
+}, 1000);
+
+function wsSend(text) {
+  if (DEMO) { demoReceive(text); return true; }
+  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(text); return true; }
+  return false;
+}
+
+function connect() {
+  if (DEMO) { setConnState('online'); onOpen(); return; }
+  var host = location.hostname;
+  if (!host) { setConnState('offline'); return; }
+  setConnState('connecting');
+  ws = new WebSocket('ws://' + host + ':81/');
+  ws.onopen = function () { lastMsgAt = Date.now(); setConnState('online'); onOpen(); };
+  ws.onclose = function () {
+    setConnState('offline');
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, 1500);
+  };
+  ws.onerror = function () { ws.close(); };
+  ws.onmessage = function (evt) { handleMessage(evt.data); };
+}
+
+function handleMessage(data) {
+  lastMsgAt = Date.now();
+  if (connState === 'nodata') setConnState('online');
+  var msg;
+  try { msg = JSON.parse(data); } catch (e) { return; } // malformed frame - next push corrects it
+  if (msg.boot_check) handleBootCheck(msg.boot_check);
+  else if (msg.status) handleStatus(msg.status);
+  else if (msg.ack) handleAck(msg.ack);
+}
+
+// On every (re)connect: sensor check while the boot screen is up, and ask
+// for the stored history (the controller only acknowledges it for now).
+var bootDone = false;
+function onOpen() {
+  if (!bootDone) wsSend('check_sensors:1');
+  wsSend('get_history:0');
+}
+
+// ══ BOOT SENSOR CHECK ══
+// The controller does one real read of all three sensors and answers with
+// the result per sensor. The page walks through them one by one, so each
+// sensor's result is visible on the boot screen.
+var BOOT_STEP_MS = 700;
+var SENSOR_NAMES = { liquid: 'Liquid', air: 'Air', room: 'Room' };
+var bootStartedAt = Date.now();
+
+function handleBootCheck(bc) {
+  if (bootDone) return;
+  var order = ['liquid', 'air', 'room'];
+  var failed = order.filter(function (k) { return bc[k] !== 'ok'; });
+  // Let the logo animation play at least ~1.5 s before the steps.
+  var wait = Math.max(0, 1500 - (Date.now() - bootStartedAt));
+  order.forEach(function (k, i) {
+    setTimeout(function () {
+      lblEl.textContent = 'Checking ' + SENSOR_NAMES[k] + '... ' + (bc[k] === 'ok' ? 'OK' : 'FAIL');
+    }, wait + i * BOOT_STEP_MS);
+  });
+  setTimeout(function () {
+    if (failed.length === 0) {
+      lblEl.textContent = 'Sensors OK';
+      setTimeout(function () {
+        bootEl.classList.add('out');
+        setTimeout(showMain, 1000);
+      }, 900);
+    } else {
+      showFail(failed.map(function (k) { return SENSOR_NAMES[k].toUpperCase() + ' (' + bc[k] + ')'; }).join(' & '));
+    }
+  }, wait + order.length * BOOT_STEP_MS);
+}
+
+function showFail(text) {
+  bootEl.style.display = 'none';
+  failEl.classList.add('visible');
+  failSensorEl.textContent = text;
+  retryBtn.disabled = false;
+}
+
+function retrySensorCheck() {
+  if (!wsSend('check_sensors:1')) return;
+  retryBtn.disabled = true;
+  failEl.classList.remove('visible');
+  bootEl.style.display = 'flex';
+  bootEl.classList.remove('out');
+  lblEl.textContent = 'Starting system...';
+  bootStartedAt = Date.now();
+}
+
+function showMain() {
+  bootDone = true;
+  bootEl.style.display = 'none';
+  failEl.classList.remove('visible');
+  mainEl.classList.add('visible');
+  resizeGraph();
+}
+
+// ══ STATUS (once a second) ══
+var MODE_LABELS = { off: 'Off', manual: 'Manual', profile: 'Profile', wait_yeast: 'Waiting for yeast' };
+var ALARM_LABELS = {
+  liquid_sensor_fault: 'Liquid sensor fault',
+  air_sensor_fault: 'Air sensor fault',
+  room_sensor_fault: 'Room sensor fault'
+};
+var FAULT_LABELS = { fault: 'SENSOR FAULT', out_of_range: 'OUT OF RANGE', open: 'OPEN', short: 'SHORT', not_calibrated: 'NOT CALIBRATED' };
+var lastStatus = null;
+
+function fmtDuration(s) {
+  if (!isNum(s)) return '--';
+  var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  if (d > 0) return d + 'd ' + h + 'h';
+  if (h > 0) return h + 'h ' + m + 'm';
+  return m + 'm ' + Math.floor(s % 60) + 's';
+}
+
+function setTemp(key, t, target) {
+  var card = $('card-' + key), sub = $('sub-' + key);
+  $('t-' + key).textContent = fmt(t ? t.c : null);
+  var fault = t ? t.fault : null;
+  // "not_calibrated" is not a fault of the sensor - shown dim, not orange.
+  card.classList.toggle('fault', !!fault && fault !== 'not_calibrated');
+  if (fault) {
+    sub.textContent = FAULT_LABELS[fault] || fault.toUpperCase();
+    sub.classList.toggle('warn', fault !== 'not_calibrated');
+  } else {
+    sub.textContent = target === undefined ? ' ' : 'TARGET ' + fmt(target);
+    sub.classList.remove('warn');
+  }
+}
+
+function setRelay(key, on) {
+  $('r-' + key).classList.toggle('on', on === true);
+  $('rt-' + key).textContent = on === true ? 'ON' : (on === false ? 'OFF' : '--');
+}
+
+function handleStatus(s) {
+  lastStatus = s;
+  var t = s.temps || {}, tg = s.targets || {}, o = s.outputs || {}, p = s.profile || {}, h = s.hydrometer || {};
+
+  var modeEl = $('mode');
+  modeEl.textContent = MODE_LABELS[s.mode] || '--';
+  modeEl.classList.toggle('active', !!s.mode && s.mode !== 'off');
+  $('uptime').textContent = 'UP ' + fmtDuration(s.uptime_s);
+
+  var alarms = s.alarms || [];
+  $('alarms').classList.toggle('visible', alarms.length > 0);
+  $('alarm-list').innerHTML = '';
+  alarms.forEach(function (a) {
+    var d = document.createElement('div');
+    d.className = 'alarm-item';
+    d.textContent = ALARM_LABELS[a] || a;
+    $('alarm-list').appendChild(d);
+  });
+
+  setTemp('liquid', t.liquid, tg.liquid);
+  setTemp('air', t.air, tg.air);
+  setTemp('room', t.room);
+
+  $('o-hotgas').textContent = isNum(o.hotgas_pct) ? fmt(o.hotgas_pct, 0) + '%' : '--';
+  $('o-heater').textContent = isNum(o.heater_pct) ? fmt(o.heater_pct, 0) + '%' : '--';
+  setRelay('hotgas', o.hotgas_relay);
+  setRelay('heater', o.heater_relay);
+
+  $('p-name').textContent = p.name || '--';
+  $('p-step').textContent = isNum(p.step) ? (p.step + (isNum(p.steps) ? ' / ' + p.steps : '')) : '--';
+  $('p-target').textContent = isNum(p.step_target) ? fmt(p.step_target) + '°C' : '--';
+  $('p-remaining').textContent = fmtDuration(p.remaining_s);
+
+  $('door').textContent = s.door === 'not_connected' ? 'NOT CONNECTED' : (s.door ? s.door.toUpperCase() : '--');
+  $('h-sg').textContent = isNum(h.sg) ? h.sg.toFixed(3) : '--';
+  $('h-temp').textContent = isNum(h.temp) ? fmt(h.temp) + '°C' : '--';
+  $('h-bat').textContent = isNum(h.battery) ? fmt(h.battery, 2) + ' V' : '--';
+  $('h-age').textContent = isNum(h.age_s) ? fmtDuration(h.age_s) + ' ago' : '--';
+
+  pushSample(t.liquid ? t.liquid.c : null, t.air ? t.air.c : null, t.room ? t.room.c : null, tg.liquid, tg.air);
+}
+
+// ══ COMMANDS ══ ("name:value")
+var CMD_LABELS = {
+  set_target: 'Set target', stop: 'Stop', start_ferm: 'Start fermentation', skip_step: 'Skip step',
+  load_profile: 'Load profile', get_history: 'Request history'
+};
+var replyEl = $('ctl-reply');
+var userCmdPending = {};
+
+function setReply(text, cls) {
+  replyEl.textContent = text;
+  replyEl.className = 'ctl-reply' + (cls ? ' ' + cls : '');
+}
+
+function sendCmd(name, value) {
+  userCmdPending[name] = true;
+  if (wsSend(name + ':' + value)) setReply('Sent: ' + (CMD_LABELS[name] || name) + (value && value !== '1' ? ' ' + value : '') + ' ...');
+  else setReply('Not connected - command not sent', 'warn');
+}
+function sendSetTarget() {
+  var v = $('target-input').value.trim();
+  if (v === '' || !isFinite(Number(v))) { setReply('Enter a number', 'warn'); return; }
+  sendCmd('set_target', v);
+}
+function sendLoadProfile() {
+  var v = $('profile-input').value.trim();
+  if (v === '') { setReply('Enter a profile name', 'warn'); return; }
+  if (v.indexOf(':') >= 0) { setReply('Name cannot contain ":"', 'warn'); return; }
+  sendCmd('load_profile', v);
+}
+
+function handleAck(a) {
+  // The automatic get_history on connect is not shown, only button presses.
+  if (!userCmdPending[a.cmd]) return;
+  delete userCmdPending[a.cmd];
+  var label = (CMD_LABELS[a.cmd] || a.cmd) + (a.value && a.value !== '1' ? ' ' + a.value : '');
+  if (!a.accepted) setReply('Rejected: ' + label + ' - ' + a.note, 'warn');
+  else setReply('Controller received: ' + label + (a.executed ? '' : ' (' + a.note + ')'), 'ok');
+}
+
+// ══ GRAPH ══ (plain canvas, no library - same approach as brew)
+// Live only for now: the page keeps up to 2 h at one sample a second. Full
+// history stored on the controller comes later (get_history).
+var GRAPH_KEEP = 2 * 3600;
+var graphSpanS = 30 * 60;
+var samples = []; // {t, liquid, air, room, tl, ta}
+var graphEl = $('graph');
+
+function nv(v) { return isNum(v) ? v : null; }
+function pushSample(liquid, air, room, tl, ta) {
+  samples.push({ t: Date.now(), liquid: nv(liquid), air: nv(air), room: nv(room), tl: nv(tl), ta: nv(ta) });
+  if (samples.length > GRAPH_KEEP) samples.shift();
+  renderGraph();
+}
+
+function resizeGraph() {
+  var rect = graphEl.getBoundingClientRect();
+  var dpr = window.devicePixelRatio || 1;
+  graphEl.width = Math.max(1, Math.round(rect.width * dpr));
+  graphEl.height = Math.max(1, Math.round(rect.height * dpr));
+  renderGraph();
+}
+window.addEventListener('resize', function () { if (mainEl.classList.contains('visible')) resizeGraph(); });
+
+document.querySelectorAll('#graph-span button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    graphSpanS = Number(b.getAttribute('data-min')) * 60;
+    document.querySelectorAll('#graph-span button').forEach(function (x) { x.classList.toggle('sel', x === b); });
+    renderGraph();
+  });
+});
+
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+function renderGraph() {
+  if (!mainEl.classList.contains('visible')) return;
+  var ctx = graphEl.getContext('2d');
+  var w = graphEl.width, h = graphEl.height;
+  var dpr = window.devicePixelRatio || 1;
+  ctx.clearRect(0, 0, w, h);
+  if (w < 2 || h < 2) return;
+
+  var now = Date.now(), t0 = now - graphSpanS * 1000;
+  var vis = samples.filter(function (s) { return s.t >= t0; });
+  var keys = ['liquid', 'air', 'room', 'tl', 'ta'];
+  var lo = Infinity, hi = -Infinity;
+  vis.forEach(function (s) { keys.forEach(function (k) { if (s[k] !== null) { lo = Math.min(lo, s[k]); hi = Math.max(hi, s[k]); } }); });
+
+  var axisW = 34 * dpr, padT = 6 * dpr, padB = 16 * dpr, padR = 4 * dpr;
+  ctx.font = (10 * dpr) + 'px "Share Tech Mono", monospace';
+  ctx.fillStyle = cssVar('--text-dimmer');
+
+  if (!isFinite(lo)) {
+    ctx.textAlign = 'center';
+    ctx.fillText('WAITING FOR DATA', w / 2, h / 2);
+    return;
+  }
+  lo = Math.floor(lo - 0.5); hi = Math.ceil(hi + 0.5);
+  if (hi - lo < 2) { hi += 1; lo -= 1; }
+
+  var plotW = w - axisW - padR, plotH = h - padT - padB;
+  var x = function (t) { return axisW + ((t - t0) / (graphSpanS * 1000)) * plotW; };
+  var y = function (v) { return padT + plotH - ((v - lo) / (hi - lo)) * plotH; };
+
+  // Grid + Y labels
+  var stepY = (hi - lo) <= 6 ? 1 : ((hi - lo) <= 15 ? 2 : 5);
+  ctx.strokeStyle = cssVar('--border-dim');
+  ctx.lineWidth = 1;
+  ctx.textAlign = 'right';
+  for (var v = Math.ceil(lo / stepY) * stepY; v <= hi; v += stepY) {
+    var py = Math.round(y(v)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(axisW, py); ctx.lineTo(w - padR, py); ctx.stroke();
+    ctx.fillText(v + '°', axisW - 6 * dpr, py + 3 * dpr);
+  }
+  // X labels: minutes ago
+  ctx.textAlign = 'center';
+  var spanMin = graphSpanS / 60, stepMin = spanMin <= 5 ? 1 : (spanMin <= 30 ? 5 : 30);
+  for (var m = 0; m <= spanMin; m += stepMin) {
+    var px = x(now - m * 60000);
+    ctx.fillText(m === 0 ? 'now' : '-' + (m >= 60 ? (m / 60) + 'h' : m + 'm'), Math.min(Math.max(px, axisW + 12 * dpr), w - 14 * dpr), h - 3 * dpr);
+  }
+
+  var line = function (key, color, width, dash) {
+    ctx.beginPath();
+    var started = false, prevT = 0;
+    vis.forEach(function (s) {
+      var val = s[key];
+      // Break the line on a missing value or a gap of more than 5 s (reconnect).
+      if (val === null || (started && s.t - prevT > 5000)) { started = false; }
+      if (val === null) return;
+      var px = x(s.t), py = y(val);
+      if (!started) { ctx.moveTo(px, py); started = true; } else { ctx.lineTo(px, py); }
+      prevT = s.t;
+    });
+    ctx.setLineDash(dash || []);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * dpr;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+
+  line('tl', cssVar('--text-mid'), 1.2, [5 * dpr, 5 * dpr]);
+  line('ta', cssVar('--brand-teal'), 1, [2 * dpr, 4 * dpr]);
+  line('room', cssVar('--text-dim'), 1.5);
+  line('air', cssVar('--brand-teal'), 2);
+  line('liquid', cssVar('--brand-orange'), 2);
+}
+
+// ══ DEMO CONTROLLER ══ (only with ?demo=1)
+var demoT0 = Date.now();
+function demoReceive(text) {
+  var i = text.indexOf(':'), name = text.slice(0, i), value = text.slice(i + 1);
+  setTimeout(function () {
+    if (name === 'check_sensors') handleMessage(JSON.stringify({ boot_check: { status: 'pass', liquid: 'ok', air: 'ok', room: 'ok' } }));
+    else handleMessage(JSON.stringify({ ack: { cmd: name, value: value, accepted: true, executed: false,
+      note: name === 'get_history' ? 'history not stored on the controller yet' : 'received - control not built yet' } }));
+  }, 150);
+}
+if (DEMO) {
+  setInterval(function () {
+    var k = (Date.now() - demoT0) / 1000;
+    handleMessage(JSON.stringify({ status: {
+      fw: '0.1', uptime_s: Math.floor(k), rssi: -60,
+      temps: { liquid: { c: 18.2 + 0.1 * Math.sin(k / 60), fault: null }, air: { c: 16 + 0.6 * Math.sin(k / 15), fault: null },
+               room: { c: null, ohm: 12345, fault: 'not_calibrated' } },
+      targets: { liquid: null, air: null }, mode: 'off',
+      outputs: { hotgas_pct: null, heater_pct: null, hotgas_relay: false, heater_relay: false },
+      profile: { name: null, step: null, steps: null, step_target: null, remaining_s: null },
+      alarms: [], door: 'not_connected', hydrometer: { sg: null, temp: null, battery: null, age_s: null }
+    } }));
+  }, 1000);
+}
+
+connect();
+</script>
+</body>
+</html>
