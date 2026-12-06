@@ -40,6 +40,20 @@ WebSocketsServer webSocket(81);
 
 SensorSnapshot snap;
 bool haveSnap = false;
+
+// Last hydrometer (iSpindel) reading received on POST /ispindel.
+// Kept in RAM only: lost on reboot (history storage comes later).
+struct HydroReading {
+  bool received;
+  unsigned long receivedMs;  // millis() when it arrived (no clock yet)
+  char name[32];
+  float gravity;             // as sent: SG or Plato, depending on the iSpindel setting
+  float angle;
+  float tempC;
+  float battery;             // volts
+  float rssi;                // dBm
+};
+HydroReading hydro = {};
 unsigned long lastTickMs = 0;
 unsigned long tickNo = 0;
 bool wifiWasConnected = false;
@@ -119,12 +133,15 @@ String buildStatusJson() {
   // Door switch has no pin yet (DECISIONS.md: door switch yes, pin not chosen).
   s["door"] = "not_connected";
 
-  // Hydrometer: how the iSpindel connects is not decided yet.
+  // Hydrometer: last reading received on /ispindel (null until the first).
   JsonObject h = s["hydrometer"].to<JsonObject>();
-  h["sg"] = nullptr;
-  h["temp"] = nullptr;
-  h["battery"] = nullptr;
-  h["age_s"] = nullptr;
+  setStr(h, "name", hydro.received ? hydro.name : nullptr);
+  setNum(h, "gravity", hydro.received ? hydro.gravity : NAN, 4);
+  setNum(h, "angle", hydro.received ? hydro.angle : NAN);
+  setNum(h, "temp", hydro.received ? hydro.tempC : NAN);
+  setNum(h, "battery", hydro.received ? hydro.battery : NAN, 3);
+  setNum(h, "rssi", hydro.received ? hydro.rssi : NAN, 0);
+  setInt(h, "age_s", hydro.received ? (long)((millis() - hydro.receivedMs) / 1000) : -1);
 
   String json;
   serializeJson(doc, json);
@@ -223,14 +240,119 @@ void onWsEvent(uint8_t num, WStype_t type, uint8_t *payload, size_t length) {
 // --------------------------------------------------------------------------
 // HTTP: the page and the two logos.
 // --------------------------------------------------------------------------
+// Every HTTP request is logged to Serial (hydrometer test: see all traffic).
+static void logRawRequest(const char *tag);
+
 void handleRoot() {
+  logRawRequest("http");
   server.send_P(200, "text/html", PAGE_HTML);
 }
 void handleLogoFull() {
+  logRawRequest("http");
   server.send_P(200, "image/png", (const char *)LOGO_FULL_PNG, LOGO_FULL_PNG_LEN);
 }
 void handleLogoTopbar() {
+  logRawRequest("http");
   server.send_P(200, "image/png", (const char *)LOGO_TOPBAR_PNG, LOGO_TOPBAR_PNG_LEN);
+}
+
+// --------------------------------------------------------------------------
+// Hydrometer: iSpindel "HTTP" / custom target posts JSON to /ispindel.
+// Standard iSpindel fields: name, ID, angle, temperature, temp_units,
+// battery, gravity, interval, RSSI. The ckbrew build may differ a little,
+// so EVERY request is printed raw to Serial first, and the parser is
+// lenient: numbers may arrive as numbers or as strings, and a form-encoded
+// body is accepted too.
+// --------------------------------------------------------------------------
+static const char *methodName(HTTPMethod m) {
+  switch (m) {
+    case HTTP_GET: return "GET";
+    case HTTP_POST: return "POST";
+    case HTTP_PUT: return "PUT";
+    case HTTP_PATCH: return "PATCH";
+    case HTTP_DELETE: return "DELETE";
+    case HTTP_HEAD: return "HEAD";
+    case HTTP_OPTIONS: return "OPTIONS";
+    default: return "OTHER";
+  }
+}
+
+static void logRawRequest(const char *tag) {
+  Serial.printf("[%s] %s %s from %s  (uptime %lu s)\n", tag, methodName(server.method()),
+                server.uri().c_str(), server.client().remoteIP().toString().c_str(),
+                millis() / 1000UL);
+  Serial.printf("[%s]   Content-Type: %s | User-Agent: %s\n", tag,
+                server.header("Content-Type").c_str(), server.header("User-Agent").c_str());
+  for (int i = 0; i < server.args(); i++) {
+    // "plain" is the raw body of a non-form POST.
+    Serial.printf("[%s]   %s = %s\n", tag, server.argName(i).c_str(), server.arg(i).c_str());
+  }
+  if (server.args() == 0) Serial.printf("[%s]   (no body, no arguments)\n", tag);
+}
+
+// A field as a number, whether it came as a number or as a string.
+static float jsonNum(JsonVariantConst v) {
+  if (v.is<float>() || v.is<long>()) return v.as<float>();
+  if (v.is<const char *>()) {
+    const char *s = v.as<const char *>();
+    char *end = nullptr;
+    float x = strtof(s, &end);
+    if (end != s) return x;
+  }
+  return NAN;
+}
+
+void handleIspindel() {
+  logRawRequest("ispindel");
+
+  JsonDocument doc;
+  if (server.hasArg("plain")) {
+    DeserializationError err = deserializeJson(doc, server.arg("plain"));
+    if (err) {
+      Serial.printf("[ispindel] body is not JSON (%s) - reading ignored\n", err.c_str());
+      server.send(400, "text/plain", "body is not JSON");
+      return;
+    }
+  } else {
+    // Form-encoded fallback: same field names as arguments.
+    for (int i = 0; i < server.args(); i++) doc[server.argName(i)] = server.arg(i);
+  }
+
+  float gravity = jsonNum(doc["gravity"]);
+  float angle = jsonNum(doc["angle"]);
+  if (isnan(gravity) && isnan(angle)) {
+    Serial.println("[ispindel] no gravity and no angle - reading ignored");
+    server.send(400, "text/plain", "missing gravity/angle");
+    return;
+  }
+
+  float temp = jsonNum(doc["temperature"]);
+  const char *units = doc["temp_units"] | "C";
+  if (!isnan(temp) && (units[0] == 'F' || units[0] == 'f')) temp = (temp - 32.0f) * 5.0f / 9.0f;
+  if (!isnan(temp) && (units[0] == 'K' || units[0] == 'k')) temp = temp - 273.15f;
+
+  float rssi = jsonNum(doc["RSSI"]);
+  if (isnan(rssi)) rssi = jsonNum(doc["rssi"]);
+
+  hydro.received = true;
+  hydro.receivedMs = millis();
+  strlcpy(hydro.name, doc["name"] | "", sizeof(hydro.name));
+  hydro.gravity = gravity;
+  hydro.angle = angle;
+  hydro.tempC = temp;
+  hydro.battery = jsonNum(doc["battery"]);
+  hydro.rssi = rssi;
+
+  Serial.printf("[ispindel] stored: name=\"%s\" gravity=%.4f angle=%.2f temp=%.2fC battery=%.3fV rssi=%.0f\n",
+                hydro.name, hydro.gravity, hydro.angle, hydro.tempC, hydro.battery, hydro.rssi);
+  server.send(200, "text/plain", "OK");
+}
+
+// Anything else that reaches port 80 - printed raw too, so a hydrometer
+// posting to an unexpected path is still visible on Serial.
+void handleNotFound() {
+  logRawRequest("http-404");
+  server.send(404, "text/plain", "not found");
 }
 
 // --------------------------------------------------------------------------
@@ -242,6 +364,10 @@ void handleLogoTopbar() {
 // --------------------------------------------------------------------------
 #define WIFI_RETRY_MS 30000UL
 unsigned long wifiAttemptMs = 0;
+
+// Address: taken from the router (DHCP). The router keeps 192.168.1.110 for
+// this controller's MAC (DHCP reservation) - see DECISIONS.md. No fixed IP
+// in code on purpose.
 
 void wifiConnect() {
   wifiAttemptMs = millis();
@@ -287,7 +413,11 @@ void setup() {
   server.on("/ys-logo-full.png", handleLogoFull);
   server.on("/ys-logo-topbar.png", handleLogoTopbar);
   // Browsers ask for a tab icon - answer "nothing" instead of an error line.
-  server.on("/favicon.ico", []() { server.send(204); });
+  server.on("/favicon.ico", []() { logRawRequest("http"); server.send(204); });
+  server.on("/ispindel", HTTP_POST, handleIspindel);
+  server.onNotFound(handleNotFound);
+  const char *logHeaders[] = {"Content-Type", "User-Agent"};
+  server.collectHeaders(logHeaders, 2);
   server.begin();
 
   webSocket.begin();
@@ -304,6 +434,11 @@ void loop() {
     Serial.print("[wifi] connected, open http://");
     Serial.print(WiFi.localIP());
     Serial.printf("/  (rssi %d dBm)\n", WiFi.RSSI());
+    Serial.printf("[wifi] MAC %s - hydrometer target: http://%s/ispindel\n",
+                  WiFi.macAddress().c_str(), WiFi.localIP().toString().c_str());
+    Serial.printf("[wifi] gateway %s  subnet %s  dns %s\n",
+                  WiFi.gatewayIP().toString().c_str(), WiFi.subnetMask().toString().c_str(),
+                  WiFi.dnsIP().toString().c_str());
     if (MDNS.begin(HOSTNAME)) Serial.println("[wifi] also http://" HOSTNAME ".local/");
   } else if (!connected && wifiWasConnected) {
     Serial.println("[wifi] disconnected - reconnecting");

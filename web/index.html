@@ -337,9 +337,12 @@
       <div class="panel-title">Door &amp; Hydrometer</div>
       <div class="kv-grid">
         <div><div class="kv-label">Door</div><div class="kv-value dim" id="door">--</div></div>
+        <div><div class="kv-label">Hydrometer</div><div class="kv-value" id="h-name">--</div></div>
         <div><div class="kv-label">Gravity</div><div class="kv-value" id="h-sg">--</div></div>
+        <div><div class="kv-label">Angle</div><div class="kv-value" id="h-angle">--</div></div>
         <div><div class="kv-label">Hydro temp</div><div class="kv-value" id="h-temp">--</div></div>
         <div><div class="kv-label">Battery</div><div class="kv-value" id="h-bat">--</div></div>
+        <div><div class="kv-label">Signal</div><div class="kv-value" id="h-rssi">--</div></div>
         <div><div class="kv-label">Last update</div><div class="kv-value" id="h-age">--</div></div>
       </div>
     </div>
@@ -576,9 +579,13 @@ function handleStatus(s) {
   $('p-remaining').textContent = fmtDuration(p.remaining_s);
 
   $('door').textContent = s.door === 'not_connected' ? 'NOT CONNECTED' : (s.door ? s.door.toUpperCase() : '--');
-  $('h-sg').textContent = isNum(h.sg) ? h.sg.toFixed(3) : '--';
+  // Gravity comes as the iSpindel sends it: below 2 it is SG, above it Plato.
+  $('h-name').textContent = h.name || '--';
+  $('h-sg').textContent = !isNum(h.gravity) ? '--' : (h.gravity < 2 ? h.gravity.toFixed(3) : h.gravity.toFixed(1) + ' °P');
+  $('h-angle').textContent = isNum(h.angle) ? fmt(h.angle, 1) + '°' : '--';
   $('h-temp').textContent = isNum(h.temp) ? fmt(h.temp) + '°C' : '--';
   $('h-bat').textContent = isNum(h.battery) ? fmt(h.battery, 2) + ' V' : '--';
+  $('h-rssi').textContent = isNum(h.rssi) ? fmt(h.rssi, 0) + ' dBm' : '--';
   $('h-age').textContent = isNum(h.age_s) ? fmtDuration(h.age_s) + ' ago' : '--';
 
   pushSample(t.liquid ? t.liquid.c : null, t.air ? t.air.c : null, t.room ? t.room.c : null, tg.liquid, tg.air);
@@ -751,7 +758,7 @@ if (DEMO) {
       targets: { liquid: null, air: null }, mode: 'off',
       outputs: { hotgas_pct: null, heater_pct: null, hotgas_relay: false, heater_relay: false },
       profile: { name: null, step: null, steps: null, step_target: null, remaining_s: null },
-      alarms: [], door: 'not_connected', hydrometer: { sg: null, temp: null, battery: null, age_s: null }
+      alarms: [], door: 'not_connected', hydrometer: { name: 'iSpindel000', gravity: 1.048, angle: 52.3, temp: 18.4, battery: 4.05, rssi: -67, age_s: Math.floor(k % 900) }
     } }));
   }, 1000);
 }
