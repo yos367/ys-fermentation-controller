@@ -186,6 +186,17 @@
   .relay-dot.on { background:var(--brand-teal); border-color:var(--brand-teal); box-shadow:0 0 6px rgba(42,157,157,0.7); }
   .relay-txt { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--text-dim); }
 
+  /* Compressor: manual test button (GPIO26) */
+  .comp-row { display:flex; align-items:center; margin-top:14px; padding-top:14px; border-top:1px solid var(--border-dim); }
+  .comp-row > * + * { margin-left:12px; }
+  .comp-state { min-width:110px; }
+  .comp-row .btn { flex:1; }
+  .btn.comp-on { background:var(--brand-teal); color:var(--on-accent); border-color:var(--brand-teal); }
+  .btn.comp-wait { border-color:var(--brand-orange); color:var(--brand-orange); }
+  .comp-reply { margin-top:8px; font-family:'Share Tech Mono',monospace; font-size:11px; letter-spacing:1px; color:var(--text-dim); min-height:14px; }
+  .comp-reply.ok { color:var(--brand-teal); }
+  .comp-reply.warn { color:var(--brand-orange); }
+
   .graph-wrap { position:relative; }
   #graph { width:100%; height:200px; display:block; }
   .graph-legend { display:flex; flex-wrap:wrap; margin-top:8px; font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--text-dim); }
@@ -321,6 +332,15 @@
           <div class="kv-value"><span id="o-heater">--</span><i class="relay-dot" id="r-heater"></i><span class="relay-txt" id="rt-heater">--</span></div>
         </div>
       </div>
+      <!-- Manual test button. No automatic logic behind it. -->
+      <div class="comp-row">
+        <div class="comp-state">
+          <div class="kv-label">Compressor</div>
+          <div class="kv-value"><i class="relay-dot" id="r-comp"></i><span class="relay-txt" id="rt-comp">--</span></div>
+        </div>
+        <button class="btn" id="comp-btn" onclick="compressorClick()" disabled>Compressor --</button>
+      </div>
+      <div class="comp-reply" id="comp-reply">&nbsp;</div>
     </div>
 
     <div class="panel">
@@ -572,6 +592,7 @@ function handleStatus(s) {
   $('o-heater').textContent = isNum(o.heater_pct) ? fmt(o.heater_pct, 0) + '%' : '--';
   setRelay('hotgas', o.hotgas_relay);
   setRelay('heater', o.heater_relay);
+  showCompressor(o.compressor_relay, o.compressor_lock_s);
 
   $('p-name').textContent = p.name || '--';
   $('p-step').textContent = isNum(p.step) ? (p.step + (isNum(p.steps) ? ' / ' + p.steps : '')) : '--';
@@ -621,7 +642,57 @@ function sendLoadProfile() {
   sendCmd('load_profile', v);
 }
 
+// ══ COMPRESSOR ══ manual test button (GPIO26). The page only asks; the
+// controller decides (3 min minimum off) and the button always shows the
+// controller's real state from the last status message.
+var compOn = null;   // true / false / null (unknown)
+var compLock = 0;    // seconds until ON is allowed
+
+function fmtMinSec(s) {
+  s = Math.max(0, Math.ceil(s));
+  var m = Math.floor(s / 60), r = s % 60;
+  return m + ':' + (r < 10 ? '0' : '') + r;
+}
+
+function showCompressor(on, lockS) {
+  compOn = (on === true || on === false) ? on : null;
+  compLock = isNum(lockS) ? lockS : 0;
+  $('r-comp').classList.toggle('on', compOn === true);
+  $('rt-comp').textContent = compOn === true ? 'ON' : (compOn === false ? 'OFF' : '--');
+  var b = $('comp-btn');
+  b.disabled = compOn === null;
+  b.classList.toggle('comp-on', compOn === true);
+  b.classList.toggle('comp-wait', compOn === false && compLock > 0);
+  if (compOn === true) b.textContent = 'Compressor OFF';
+  else if (compOn === false && compLock > 0) b.textContent = 'Compressor ON · wait ' + fmtMinSec(compLock);
+  else if (compOn === false) b.textContent = 'Compressor ON';
+  else b.textContent = 'Compressor --';
+}
+
+function setCompReply(text, cls) {
+  var el = $('comp-reply');
+  el.textContent = text;
+  el.className = 'comp-reply' + (cls ? ' ' + cls : '');
+}
+
+function compressorClick() {
+  if (compOn === null) return;
+  var v = compOn ? 'off' : 'on';
+  if (wsSend('compressor:' + v)) setCompReply('Sent: compressor ' + v + ' ...');
+  else setCompReply('Not connected - command not sent', 'warn');
+}
+
+function handleCompressorAck(a) {
+  if (!a.accepted) { setCompReply('Rejected: ' + a.note, 'warn'); return; }
+  if (!a.executed && isNum(a.wait_s)) {
+    setCompReply('Not yet - minimum off time, ' + fmtMinSec(a.wait_s) + ' left', 'warn');
+    return;
+  }
+  setCompReply('Compressor ' + a.value + ' - ' + a.note, 'ok');
+}
+
 function handleAck(a) {
+  if (a.cmd === 'compressor') { handleCompressorAck(a); return; }
   // The automatic get_history on connect is not shown, only button presses.
   if (!userCmdPending[a.cmd]) return;
   delete userCmdPending[a.cmd];
@@ -740,10 +811,18 @@ function renderGraph() {
 
 // ══ DEMO CONTROLLER ══ (only with ?demo=1)
 var demoT0 = Date.now();
+var demoComp = false, demoOffAt = Date.now();
+function demoCompLock() { return demoComp ? 0 : Math.max(0, Math.ceil((demoOffAt + 180000 - Date.now()) / 1000)); }
 function demoReceive(text) {
   var i = text.indexOf(':'), name = text.slice(0, i), value = text.slice(i + 1);
   setTimeout(function () {
-    if (name === 'check_sensors') handleMessage(JSON.stringify({ boot_check: { status: 'pass', liquid: 'ok', air: 'ok', room: 'ok' } }));
+    if (name === 'compressor') {
+      var ack = { cmd: name, value: value, accepted: true, executed: true, note: value };
+      if (value === 'off') { if (demoComp) demoOffAt = Date.now(); demoComp = false; }
+      else if (demoCompLock() > 0) { ack.executed = false; ack.note = 'minimum off time - not yet'; ack.wait_s = demoCompLock(); }
+      else demoComp = true;
+      handleMessage(JSON.stringify({ ack: ack }));
+    } else if (name === 'check_sensors') handleMessage(JSON.stringify({ boot_check: { status: 'pass', liquid: 'ok', air: 'ok', room: 'ok' } }));
     else handleMessage(JSON.stringify({ ack: { cmd: name, value: value, accepted: true, executed: false,
       note: name === 'get_history' ? 'history not stored on the controller yet' : 'received - control not built yet' } }));
   }, 150);
@@ -756,7 +835,8 @@ if (DEMO) {
       temps: { liquid: { c: 18.2 + 0.1 * Math.sin(k / 60), fault: null }, air: { c: 16 + 0.6 * Math.sin(k / 15), fault: null },
                room: { c: null, ohm: 12345, fault: 'not_calibrated' } },
       targets: { liquid: null, air: null }, mode: 'off',
-      outputs: { hotgas_pct: null, heater_pct: null, hotgas_relay: false, heater_relay: false },
+      outputs: { hotgas_pct: null, heater_pct: null, hotgas_relay: false, heater_relay: false,
+                 compressor_relay: demoComp, compressor_lock_s: demoCompLock() },
       profile: { name: null, step: null, steps: null, step_target: null, remaining_s: null },
       alarms: [], door: 'not_connected', hydrometer: { name: 'iSpindel000', gravity: 1.048, angle: 52.3, temp: 18.4, battery: 4.05, rssi: -67, age_s: Math.floor(k % 900) }
     } }));
