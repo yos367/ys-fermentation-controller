@@ -175,6 +175,7 @@
   .temp-card.air .temp-value { color:var(--brand-teal); }
   .temp-unit { font-size:14px; color:var(--text-dim); margin-left:2px; }
   .temp-sub { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; color:var(--text-dim); margin-top:6px; min-height:12px; }
+  .temp-raw { font-family:'Share Tech Mono',monospace; font-size:10px; color:var(--text-dim); margin-top:4px; line-height:1.4; }
   .temp-sub.warn { color:var(--brand-orange); }
 
   .kv-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px 16px; }
@@ -293,11 +294,13 @@
         <div class="temp-label">LIQUID</div>
         <div class="temp-value"><span id="t-liquid">--</span><span class="temp-unit">&deg;C</span></div>
         <div class="temp-sub" id="sub-liquid">TARGET --</div>
+        <div class="temp-raw" id="raw-liquid">&nbsp;</div>
       </div>
       <div class="temp-card air" id="card-air">
         <div class="temp-label">AIR</div>
         <div class="temp-value"><span id="t-air">--</span><span class="temp-unit">&deg;C</span></div>
         <div class="temp-sub" id="sub-air">TARGET --</div>
+        <div class="temp-raw" id="raw-air">&nbsp;</div>
       </div>
       <div class="temp-card" id="card-room">
         <div class="temp-label">ROOM</div>
@@ -560,6 +563,12 @@ function setTemp(key, t, target) {
   }
 }
 
+// Raw (uncalibrated) reading, always visible under the calibrated one.
+function showRaw(key, t, cal) {
+  var txt = t && isNum(t.raw_c) ? 'RAW ' + fmt(t.raw_c, 2) + '° ' + fmt(t.raw_ohm, 2) + 'Ω' : ' ';
+  $('raw-' + key).textContent = txt + (cal && cal.active === false ? ' · NOT CALIBRATED' : '');
+}
+
 function setRelay(key, on) {
   $('r-' + key).classList.toggle('on', on === true);
   $('rt-' + key).textContent = on === true ? 'ON' : (on === false ? 'OFF' : '--');
@@ -587,6 +596,8 @@ function handleStatus(s) {
   setTemp('liquid', t.liquid, tg.liquid);
   setTemp('air', t.air, tg.air);
   setTemp('room', t.room);
+  showRaw('liquid', t.liquid, s.cal);
+  showRaw('air', t.air, s.cal);
 
   $('o-hotgas').textContent = isNum(o.hotgas_pct) ? fmt(o.hotgas_pct, 0) + '%' : '--';
   $('o-heater').textContent = isNum(o.heater_pct) ? fmt(o.heater_pct, 0) + '%' : '--';

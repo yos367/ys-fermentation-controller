@@ -12,7 +12,9 @@
 //   Room NTC: 3.3V -> 10K fixed -> GPIO34 -> NTC -> GND, 32-sample average,
 //   chip ADC calibration via analogReadMilliVolts().
 //
-// No calibration offsets yet (calibration only with the final cables).
+// Two-point PT100 calibration is applied here (calibration.cpp). Every
+// reading carries both the calibrated and the raw value. Without a stored
+// calibration the two are equal.
 // The room NTC has no temperature yet: its Beta is unknown and will come
 // from the two-point calibration against the air PT100 (DECISIONS.md).
 // Until then only its resistance is reported and the temperature is "no
@@ -21,8 +23,10 @@
 
 struct Pt100Reading {
   bool ok;            // true = temperature is usable
-  float tempC;        // valid only when ok
-  float ohms;
+  float tempC;        // calibrated; valid only when ok
+  float ohms;         // calibrated
+  float rawTempC;     // as measured, no calibration
+  float rawOhms;
   uint8_t faultBits;  // raw MAX31865 fault register (0 = none)
   const char *fault;  // nullptr when ok, otherwise a short code
 };

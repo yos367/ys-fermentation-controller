@@ -1,4 +1,5 @@
 #include "sensors.h"
+#include "calibration.h"
 #include <Adafruit_MAX31865.h>
 
 // --- Liquid sensor (board #1) ----------------------------------------------
@@ -14,7 +15,6 @@
 #define AIR_CS  22
 
 #define RREF     430.0
-#define RNOMINAL 100.0
 #define WIRES    MAX31865_2WIRE
 
 // --- Room NTC --------------------------------------------------------------
@@ -48,11 +48,13 @@ void sensorsInit() {
 
 // One conversion per sensor: temperature and resistance come from the SAME
 // raw value, exactly as in sensor_test.cpp.
-static void readPt100(Adafruit_MAX31865 &sensor, Pt100Reading &r) {
+static void readPt100(Adafruit_MAX31865 &sensor, int probe, Pt100Reading &r) {
   uint16_t raw = sensor.readRTD();
   uint8_t fault = sensor.readFault();
-  r.ohms = (raw / 32768.0) * RREF;
-  r.tempC = sensor.calculateTemperature(raw, RNOMINAL, RREF);
+  r.rawOhms = (raw / 32768.0) * RREF;
+  r.rawTempC = pt100OhmsToC(r.rawOhms);
+  r.ohms = calibrationApply(probe, r.rawOhms);
+  r.tempC = pt100OhmsToC(r.ohms);
   r.faultBits = fault;
 
   if (fault != 0) {
@@ -96,7 +98,7 @@ static void readNtc(NtcReading &r) {
 }
 
 void sensorsRead(SensorSnapshot &out) {
-  readPt100(liquid, out.liquid);
-  readPt100(air, out.air);
+  readPt100(liquid, CAL_LIQUID, out.liquid);
+  readPt100(air, CAL_AIR, out.air);
   readNtc(out.room);
 }
