@@ -38,7 +38,50 @@
 #define TICK_MS    1000UL
 
 WebServer server(80);
-WebSocketsServer webSocket(81);
+
+// A page that vanished without closing (phone off, weak WiFi) used to block
+// the whole loop for 10 s on every status message: the library waits for
+// the dead connection (reproduced 2026-12-31). So the status is sent only
+// to clients that can take it right now, and a client that cannot for
+// WS_STALL_MS is dropped. A live page simply reconnects.
+#define WS_STALL_MS 5000UL
+
+class StatusSocket : public WebSocketsServer {
+ public:
+  using WebSocketsServer::WebSocketsServer;
+
+  void broadcastStatus(String &json) {
+    for (uint8_t i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; i++) {
+      WSclient_t *c = &_clients[i];
+      if (!clientIsConnected(c)) { stalledSince[i] = 0; continue; }
+      if (canWrite(c->tcp->fd())) {
+        stalledSince[i] = 0;
+        sendTXT(i, json);
+      } else if (stalledSince[i] == 0) {
+        stalledSince[i] = millis() | 1;   // never 0
+      } else if (millis() - stalledSince[i] > WS_STALL_MS) {
+        Serial.printf("[ws] client %u not taking data - dropped\n", i);
+        stalledSince[i] = 0;
+        clientDisconnect(c);
+      }
+    }
+  }
+
+ private:
+  unsigned long stalledSince[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
+
+  // Room in the send buffer right now? Never waits.
+  static bool canWrite(int fd) {
+    if (fd < 0) return false;
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    struct timeval now = {0, 0};
+    return select(fd + 1, nullptr, &set, nullptr, &now) > 0 && FD_ISSET(fd, &set);
+  }
+};
+
+StatusSocket webSocket(81);
 
 SensorSnapshot snap;
 bool haveSnap = false;
@@ -236,7 +279,7 @@ void handleCommand(uint8_t client, const String &text) {
     sendAck(client, name, value, true, c.executed, c.note, c.waitS);
     // Send the new state right away, not at the next tick.
     String json = buildStatusJson();
-    webSocket.broadcastTXT(json);
+    webSocket.broadcastStatus(json);
     return;
   }
 
@@ -496,7 +539,7 @@ void loop() {
                   snap.air.rawOhms, snap.air.faultBits == 0);
   controlUpdate(snap);
   String json = buildStatusJson();
-  webSocket.broadcastTXT(json);
+  webSocket.broadcastStatus(json);
 
   if (tickNo % 10 == 0) {
     Serial.printf("[tick %lu] clients=%u ", tickNo, webSocket.connectedClients());
