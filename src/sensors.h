@@ -15,10 +15,8 @@
 // Two-point PT100 calibration is applied here (calibration.cpp). Every
 // reading carries both the calibrated and the raw value. Without a stored
 // calibration the two are equal.
-// The room NTC has no temperature yet: its Beta is unknown and will come
-// from the two-point calibration against the air PT100 (DECISIONS.md).
-// Until then only its resistance is reported and the temperature is "no
-// value".
+// The room NTC temperature uses a Beta computed from a two-point calibration
+// against the air PT100 (constants in sensors.cpp, record in DECISIONS.md).
 // ==========================================================================
 
 struct Pt100Reading {
@@ -32,7 +30,7 @@ struct Pt100Reading {
 };
 
 struct NtcReading {
-  bool ok;            // true = temperature is usable (needs Beta - not yet)
+  bool ok;            // true = temperature is usable 
   float tempC;
   bool ohmsValid;     // false when the pin looks open / shorted
   float ohms;

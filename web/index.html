@@ -844,7 +844,7 @@ if (DEMO) {
     handleMessage(JSON.stringify({ status: {
       fw: '0.1', uptime_s: Math.floor(k), rssi: -60,
       temps: { liquid: { c: 18.2 + 0.1 * Math.sin(k / 60), fault: null }, air: { c: 16 + 0.6 * Math.sin(k / 15), fault: null },
-               room: { c: null, ohm: 12345, fault: 'not_calibrated' } },
+               room: { c: 21.4, ohm: 11490, fault: null } },
       targets: { liquid: null, air: null }, mode: 'off',
       outputs: { hotgas_pct: null, heater_pct: null, hotgas_relay: false, heater_relay: false,
                  compressor_relay: demoComp, compressor_lock_s: demoCompLock() },

@@ -22,12 +22,20 @@
 #define NTC_R_FIXED    10000.0   // ohm, the fixed resistor to 3.3V
 #define NTC_VSUPPLY_MV 3300.0    // nominal 3V3 rail (not measured)
 #define NTC_SAMPLES    32
+// Two-point calibration against the air PT100, 2027-01-01 (DECISIONS.md).
+// New NTC, fixed resistor or cable = measure both points again.
+#define NTC_CAL_WARM_OHM 12541.0
+#define NTC_CAL_WARM_C   19.305
+#define NTC_BETA         3395.6     // computed from the two points, not a datasheet value
 
 // Plausibility window for a PT100 reading. Outside it the value is treated
 // as a sensor fault, not as a temperature. Wide on purpose: it only catches
 // a broken / shorted sensor, it is not a process limit.
 #define PT100_MIN_C -40.0f
 #define PT100_MAX_C 100.0f
+// Same wide window for the room NTC.
+#define NTC_MIN_C PT100_MIN_C
+#define NTC_MAX_C PT100_MAX_C
 
 // Library argument order: (CS, MOSI=SDI, MISO=SDO, CLK)
 static Adafruit_MAX31865 liquid(LIQ_CS, LIQ_SDI, LIQ_SDO, LIQ_CLK);
@@ -79,7 +87,7 @@ static void readNtc(NtcReading &r) {
   }
   float rawAvg = rawSum / (float)NTC_SAMPLES;
   r.millivolts = mvSum / (float)NTC_SAMPLES;
-  r.ok = false;      // no Beta yet -> never a temperature (DECISIONS.md)
+  r.ok = false;
   r.tempC = NAN;
 
   if (rawAvg > 4080) {
@@ -93,7 +101,15 @@ static void readNtc(NtcReading &r) {
   } else {
     r.ohmsValid = true;
     r.ohms = NTC_R_FIXED * r.millivolts / (NTC_VSUPPLY_MV - r.millivolts);
-    r.fault = "not_calibrated";
+    float t = 1.0 / (1.0 / (NTC_CAL_WARM_C + 273.15) +
+                     log(r.ohms / NTC_CAL_WARM_OHM) / NTC_BETA) - 273.15;
+    if (isnan(t) || t < NTC_MIN_C || t > NTC_MAX_C) {
+      r.fault = "out_of_range";
+    } else {
+      r.tempC = t;
+      r.ok = true;
+      r.fault = nullptr;
+    }
   }
 }
 

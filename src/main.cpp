@@ -202,16 +202,15 @@ String buildStatusJson() {
 
 // --------------------------------------------------------------------------
 // Sensor check (boot screen). Runs a fresh read when the page asks for it.
-// Room NTC "not_calibrated" counts as OK - it only fails if open / shorted.
 // --------------------------------------------------------------------------
 String buildBootCheckJson(const SensorSnapshot &s) {
   JsonDocument doc;
   JsonObject b = doc["boot_check"].to<JsonObject>();
-  bool pass = s.liquid.ok && s.air.ok && s.room.ohmsValid;
+  bool pass = s.liquid.ok && s.air.ok && s.room.ok;
   b["status"] = pass ? "pass" : "fail";
   setStr(b, "liquid", s.liquid.ok ? "ok" : s.liquid.fault);
   setStr(b, "air", s.air.ok ? "ok" : s.air.fault);
-  setStr(b, "room", s.room.ohmsValid ? "ok" : s.room.fault);
+  setStr(b, "room", s.room.ok ? "ok" : s.room.fault);
   String json;
   serializeJson(doc, json);
   return json;
