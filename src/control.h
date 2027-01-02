@@ -11,7 +11,8 @@
 // to the page, so the control session should not need to touch main.cpp.
 //
 // Until then: mode is OFF, every value is "no value" (NAN / -1, sent to the
-// page as null), and BOTH relays are held LOW all the time.
+// page as null) and the heater is held LOW all the time. The hot gas valve
+// moves only by the stage 1 fixed percentage command (hotgas.h).
 // ==========================================================================
 
 #define SSR_HOTGAS_PIN 32
@@ -49,7 +50,7 @@ struct CommandResult {
   const char *note;         // short text shown on the page
 };
 
-// Called once from setup(), BEFORE WiFi. Sets both relays LOW.
+// Called once from setup(), BEFORE WiFi. Sets both SSR pins LOW.
 void controlInit();
 
 // Called once a second with fresh readings (also while nobody is connected).

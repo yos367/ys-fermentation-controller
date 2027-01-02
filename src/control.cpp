@@ -1,4 +1,5 @@
 #include "control.h"
+#include "hotgas.h"
 
 // ==========================================================================
 // PLACEHOLDER - see control.h. No control logic here on purpose.
@@ -6,15 +7,14 @@
 
 static ControlStatus st;
 
-static void relaysLow() {
-  digitalWrite(SSR_HOTGAS_PIN, LOW);
+static void heaterLow() {
   digitalWrite(SSR_HEATER_PIN, LOW);
 }
 
 void controlInit() {
-  pinMode(SSR_HOTGAS_PIN, OUTPUT);
+  hotgasInit();
   pinMode(SSR_HEATER_PIN, OUTPUT);
-  relaysLow();
+  heaterLow();
 
   st.mode = ControlMode::OFF;
   st.liquidTargetC = NAN;
@@ -30,14 +30,19 @@ void controlInit() {
 }
 
 void controlUpdate(const SensorSnapshot &s) {
-  // No control yet. Keep both relays LOW every second, whatever happens.
-  relaysLow();
+  // No control yet. Heater stays LOW. The hot gas valve follows only the
+  // fixed percentage of the stage 1 measurement (hotgas.cpp).
+  heaterLow();
+  hotgasUpdate(s);
+  st.mode = hotgasRunning() ? ControlMode::MANUAL : ControlMode::OFF;
+  st.hotGasPct = hotgasPct();
 
   // Sensor faults are already real alarms, even without control.
   st.alarmCount = 0;
   if (!s.liquid.ok) st.alarms[st.alarmCount++] = "liquid_sensor_fault";
   if (!s.air.ok) st.alarms[st.alarmCount++] = "air_sensor_fault";
   if (!s.room.ohmsValid) st.alarms[st.alarmCount++] = "room_sensor_fault";
+  if (hotgasProtection()) st.alarms[st.alarmCount++] = "hotgas_protection";
 }
 
 const ControlStatus &controlStatus() { return st; }

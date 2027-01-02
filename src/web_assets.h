@@ -544,7 +544,8 @@ var MODE_LABELS = { off: 'Off', manual: 'Manual', profile: 'Profile', wait_yeast
 var ALARM_LABELS = {
   liquid_sensor_fault: 'Liquid sensor fault',
   air_sensor_fault: 'Air sensor fault',
-  room_sensor_fault: 'Room sensor fault'
+  room_sensor_fault: 'Room sensor fault',
+  hotgas_protection: 'Hot gas protection: valve 100% open'
 };
 var FAULT_LABELS = { fault: 'SENSOR FAULT', out_of_range: 'OUT OF RANGE', open: 'OPEN', short: 'SHORT', not_calibrated: 'NOT CALIBRATED' };
 var lastStatus = null;
